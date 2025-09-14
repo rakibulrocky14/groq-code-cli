@@ -135,16 +135,39 @@ Priority: `--proxy` > `HTTPS_PROXY` > `HTTP_PROXY`
 
 ## Development
 
+### Quick Start Options 🚀
+**Tired of building and linking manually? Use these instead:**
+
+```bash
+# Option 1: Build and run in one command (recommended)
+npm start
+
+# Option 2: Same as above but shorter name
+npm run quick
+
+# Option 3: Windows users - double-click this file
+run.bat
+
+# Option 4: Cross-platform script
+./run.sh
+
+# Option 5: Auto-reload on changes (for active development)
+npm run watch
+```
+
 ### Testing Locally
 ```bash
 # Run this in the background during development to automatically apply any changes to the source code
-npm run dev  
+npm run dev
 ```
 
 ### Available Scripts
 ```bash
 npm run build      # Build TypeScript to dist/
 npm run dev        # Build in watch mode
+npm start          # Build and run the CLI
+npm run quick      # Build and run the CLI (alias)
+npm run watch      # Auto-rebuild and restart on changes
 ```
 
 ### Project Structure

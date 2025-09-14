@@ -61,50 +61,79 @@ export function useAgent(
     resolve: (shouldRetry: boolean) => void;
   } | null>(null);
 
+  // Track unique content to prevent duplicates
+  const contentHashRef = useRef<Set<string>>(new Set());
+
   const updateMessage = useCallback((id: string, updates: Partial<ChatMessage>) => {
     setMessages(prev => prev.map(msg =>
       msg.id === id ? { ...msg, ...updates } : msg
     ));
   }, []);
 
+  // Generate a content hash for deduplication
+  const generateContentHash = useCallback((content: string, reasoning?: string) => {
+    return `${content.slice(0, 100)}|${reasoning || ''}`;
+  }, []);
+
   const addMessage = useCallback((message: Omit<ChatMessage, 'id' | 'timestamp'>) => {
+    // Skip empty assistant messages
+    if (message.role === 'assistant' && !message.content && !message.reasoning) {
+      return '';
+    }
+
+    // For assistant messages, check for duplicates using content hash
+    if (message.role === 'assistant') {
+      const contentHash = generateContentHash(message.content || '', message.reasoning);
+
+      // Skip if we've seen this exact content before
+      if (contentHashRef.current.has(contentHash)) {
+        return '';
+      }
+
+      // Check if this is a continuation of the last assistant message
+      const lastAssistantMessage = lastAssistantMessageRef.current;
+      if (lastAssistantMessage && !message.reasoning && !lastAssistantMessage.reasoning) {
+        const oldContent = lastAssistantMessage.content;
+        const newContent = message.content || '';
+
+        // If the new content is a continuation of the old content (longer and starts with old content)
+        if (newContent.length > oldContent.length && newContent.startsWith(oldContent)) {
+          // Update the last message instead of adding a new one
+          updateMessage(lastAssistantMessage.id, {
+            content: newContent,
+            reasoning: message.reasoning || lastAssistantMessage.reasoning
+          });
+          lastAssistantMessageRef.current = { ...lastAssistantMessage, content: newContent };
+
+          // Update the content hash to the new content
+          contentHashRef.current.delete(generateContentHash(oldContent, lastAssistantMessage.reasoning));
+          contentHashRef.current.add(contentHash);
+
+          return lastAssistantMessage.id;
+        }
+      }
+
+      // Add to content hash set
+      contentHashRef.current.add(contentHash);
+      lastAssistantMessageRef.current = { ...message, id: '', timestamp: new Date() };
+    }
+
     const newMessage: ChatMessage = {
       ...message,
       id: Math.random().toString(36).substr(2, 9),
       timestamp: new Date(),
     };
 
-    // Special handling for assistant messages to prevent duplicates
-    if (message.role === 'assistant') {
-      const lastAssistantMessage = lastAssistantMessageRef.current;
-
-      // Check if this is a duplicate or continuation of the last assistant message
-      if (lastAssistantMessage && !message.reasoning && !lastAssistantMessage.reasoning) {
-        // If the new content starts with the old content or vice versa, it's likely a continuation
-        const oldContent = lastAssistantMessage.content;
-        const newContent = message.content;
-
-        if (newContent.startsWith(oldContent) || oldContent.startsWith(newContent)) {
-          // Update the last message instead of adding a new one
-          updateMessage(lastAssistantMessage.id, {
-            content: newContent.length > oldContent.length ? newContent : oldContent,
-            reasoning: message.reasoning || lastAssistantMessage.reasoning
-          });
-          lastAssistantMessageRef.current = { ...lastAssistantMessage, content: newContent.length > oldContent.length ? newContent : oldContent };
-          return lastAssistantMessage.id;
-        }
-      }
-
-      // If it's a completely new assistant message, update the reference
-      lastAssistantMessageRef.current = newMessage;
-    }
-
     setMessages(prev => [...prev, newMessage]);
     return newMessage.id;
-  }, [updateMessage]);
+  }, [updateMessage, generateContentHash]);
 
   const sendMessage = useCallback(async (userInput: string) => {
     if (isProcessing) return;
+
+    // Clear content hash for new conversation to prevent cross-conversation duplication
+    contentHashRef.current.clear();
+    lastAssistantMessageRef.current = null;
 
     // Start tracking metrics for new agent request
     if (onStartRequest) {
@@ -374,6 +403,7 @@ export function useAgent(
     setMessages([]);
     setUserMessageHistory([]);
     lastAssistantMessageRef.current = null; // Reset the last assistant message reference
+    contentHashRef.current.clear(); // Clear the content hash set
     // Don't reset sessionAutoApprove, it should persist across /clear
     agent.clearHistory();
   }, [agent]);
