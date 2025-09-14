@@ -32,9 +32,9 @@ export interface ToolExecution {
 }
 
 export function useAgent(
-  agent: Agent, 
+  agent: Agent,
   onStartRequest?: () => void,
-  onAddApiTokens?: (usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number; total_time?: number }) => void, 
+  onAddApiTokens?: (usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number; total_time?: number }) => void,
   onPauseRequest?: () => void,
   onResumeRequest?: () => void,
   onCompleteRequest?: () => void
@@ -46,6 +46,7 @@ export function useAgent(
   const [sessionAutoApprove, setSessionAutoApprove] = useState(false);
   const [showReasoning, setShowReasoning] = useState(true);
   const currentExecutionIdRef = useRef<string | null>(null);
+  const lastAssistantMessageRef = useRef<ChatMessage | null>(null);
   const [pendingApproval, setPendingApproval] = useState<{
     toolName: string;
     toolArgs: Record<string, any>;
@@ -60,21 +61,47 @@ export function useAgent(
     resolve: (shouldRetry: boolean) => void;
   } | null>(null);
 
+  const updateMessage = useCallback((id: string, updates: Partial<ChatMessage>) => {
+    setMessages(prev => prev.map(msg =>
+      msg.id === id ? { ...msg, ...updates } : msg
+    ));
+  }, []);
+
   const addMessage = useCallback((message: Omit<ChatMessage, 'id' | 'timestamp'>) => {
     const newMessage: ChatMessage = {
       ...message,
       id: Math.random().toString(36).substr(2, 9),
       timestamp: new Date(),
     };
+
+    // Special handling for assistant messages to prevent duplicates
+    if (message.role === 'assistant') {
+      const lastAssistantMessage = lastAssistantMessageRef.current;
+
+      // Check if this is a duplicate or continuation of the last assistant message
+      if (lastAssistantMessage && !message.reasoning && !lastAssistantMessage.reasoning) {
+        // If the new content starts with the old content or vice versa, it's likely a continuation
+        const oldContent = lastAssistantMessage.content;
+        const newContent = message.content;
+
+        if (newContent.startsWith(oldContent) || oldContent.startsWith(newContent)) {
+          // Update the last message instead of adding a new one
+          updateMessage(lastAssistantMessage.id, {
+            content: newContent.length > oldContent.length ? newContent : oldContent,
+            reasoning: message.reasoning || lastAssistantMessage.reasoning
+          });
+          lastAssistantMessageRef.current = { ...lastAssistantMessage, content: newContent.length > oldContent.length ? newContent : oldContent };
+          return lastAssistantMessage.id;
+        }
+      }
+
+      // If it's a completely new assistant message, update the reference
+      lastAssistantMessageRef.current = newMessage;
+    }
+
     setMessages(prev => [...prev, newMessage]);
     return newMessage.id;
-  }, []);
-
-  const updateMessage = useCallback((id: string, updates: Partial<ChatMessage>) => {
-    setMessages(prev => prev.map(msg => 
-      msg.id === id ? { ...msg, ...updates } : msg
-    ));
-  }, []);
+  }, [updateMessage]);
 
   const sendMessage = useCallback(async (userInput: string) => {
     if (isProcessing) return;
@@ -346,6 +373,7 @@ export function useAgent(
   const clearHistory = useCallback(() => {
     setMessages([]);
     setUserMessageHistory([]);
+    lastAssistantMessageRef.current = null; // Reset the last assistant message reference
     // Don't reset sessionAutoApprove, it should persist across /clear
     agent.clearHistory();
   }, [agent]);
